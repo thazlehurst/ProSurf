@@ -1,6 +1,8 @@
 import esm
 import torch
-from transformers import AutoTokenizer, EsmForProteinFolding
+from transformers import AutoTokenizer, EsmForProteinFolding, T5Tokenizer, T5EncoderModel
+import torch
+import re
 
 class embeddingESM():
     def __init__(self,esm_model, device):
@@ -48,3 +50,26 @@ class embeddingESM():
             # Shape: (sequence_length, 1280)
     
         return token_embeddings
+
+class embeddingProtT():
+    def __init__(self, device):
+        self.device = device
+        # Load the tokenizer
+        self.tokenizer = T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_half_uniref50-enc', do_lower_case=False)
+        # Load the model
+        self.model = T5EncoderModel.from_pretrained("Rostlab/prot_t5_xl_half_uniref50-enc").to(device)
+
+    def get_per_residue_embeddings(self, sequences):
+        # tokenize sequences and pad up to the longest sequence in the batch
+        if not isinstance(sequences, list):
+            sequences = [sequences]
+        sequences = [" ".join(list(re.sub(r"[UZOB]", "X", sequence))) for sequence in sequences]
+        ids = self.tokenizer(sequences, add_special_tokens=False, padding="longest")
+        input_ids = torch.tensor(ids['input_ids']).to(self.device)
+        attention_mask = torch.tensor(ids['attention_mask']).to(self.device)
+
+        # generate embeddings
+        with torch.no_grad():
+            embedding_repr = self.model(input_ids=input_ids, attention_mask=attention_mask)
+
+        return embedding_repr

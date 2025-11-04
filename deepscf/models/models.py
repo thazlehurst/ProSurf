@@ -3,6 +3,10 @@ import torch.nn as nn
 import torch.nn.utils.rnn as rnn_utils
 import torch.nn.functional as F
 
+import torch
+torch.backends.cuda.matmul.allow_tf32 = True     # once at startup
+torch.set_float32_matmul_precision("high")       # PyTorch ≥2.0
+
 class SCFPredictor(nn.Module):
     def __init__(self, embed_dim=1280, hidden_dim=512):
         super().__init__()
@@ -20,6 +24,236 @@ class SCFPredictor(nn.Module):
             # results = self.esm_model(tokens, repr_layers=[33])
         scf_pred = self.regressor(embeddings).squeeze(-1)  # [batch, seq_len]
         return scf_pred
+# works ok
+class SCFPredictorLSTMTokenwise(nn.Module):
+    def __init__(self, embed_dim=1280, hidden_dim=512, num_layers=1, bidirectional=True, dropout=0.3):
+        super().__init__()
+        self.lstm = nn.LSTM(
+            input_size=embed_dim,
+            hidden_size=hidden_dim // (2 if bidirectional else 1),
+            num_layers=num_layers,
+            batch_first=True,
+            bidirectional=bidirectional,
+            dropout=dropout if num_layers > 1 else 0.0,
+        )
+        # Keep references to head submodules so we can call LayerNorm directly
+        self.ln = nn.LayerNorm(hidden_dim)
+        self.relu = nn.ReLU()
+        self.drop = nn.Dropout(dropout)
+        self.out = nn.Linear(hidden_dim, 1)
+
+    def _lstm_forward(self, embeddings, lengths=None):
+        if embeddings.dim() == 2:
+            embeddings = embeddings.unsqueeze(1)
+        if lengths is not None:
+            packed = nn.utils.rnn.pack_padded_sequence(embeddings, lengths=lengths, batch_first=True, enforce_sorted=False)
+            packed_out, _ = self.lstm(packed)
+            lstm_out, _ = nn.utils.rnn.pad_packed_sequence(packed_out, batch_first=True)  # [B,L,H]
+        else:
+            lstm_out, _ = self.lstm(embeddings)
+        return lstm_out  # [B,L,H]
+
+    def forward(self, embeddings, lengths=None):
+        lstm_out = self._lstm_forward(embeddings, lengths)
+        z = self.ln(lstm_out)
+        z = self.relu(z)
+        z = self.drop(z)
+        logits = self.out(z).squeeze(-1)  # [B,L]
+        return logits
+
+    @torch.no_grad()
+    def forward_with_features(self, embeddings, lengths=None, pool: str | None = None):
+        """
+        Returns:
+          token_feats: [B,L,H]  (post-LayerNorm, pre-Linear, after ReLU+Dropout if you keep them)
+          logits:      [B,L]
+          seq_feats:   [B,H] if pool in {'mean','last','attn'}, else None
+        """
+        lstm_out = self._lstm_forward(embeddings, lengths)   # [B,L,H]
+        token_feats = self.ln(lstm_out)                      # <-- best tap point for clustering
+        # If you want exactly what the linear sees, keep ReLU/Dropout:
+        token_feats_lin_input = self.drop(self.relu(token_feats))
+
+        logits = self.out(token_feats_lin_input).squeeze(-1) # [B,L]
+
+        seq_feats = None
+        if pool is not None:
+            if pool == "mean":
+                if lengths is None:
+                    seq_feats = token_feats.mean(dim=1)
+                else:
+                    L = token_feats.size(1)
+                    mask = torch.arange(L, device=token_feats.device)[None, :] < torch.as_tensor(lengths, device=token_feats.device)[:, None]
+                    seq_feats = (token_feats * mask.unsqueeze(-1)).sum(dim=1) / mask.sum(dim=1, keepdim=True).clamp(min=1)
+            elif pool == "last":
+                if lengths is None:
+                    seq_feats = token_feats[:, -1, :]
+                else:
+                    idx = (torch.as_tensor(lengths, device=token_feats.device) - 1).clamp(min=0)
+                    seq_feats = token_feats[torch.arange(token_feats.size(0), device=token_feats.device), idx]
+            else:
+                raise ValueError("pool must be None | 'mean' | 'last'")
+        return token_feats, logits, seq_feats
+# works ok
+class SCFTokenBiGRU(nn.Module):
+    def __init__(self, embed_dim=1280, hidden_dim=512, num_layers=1, bidirectional=True, dropout=0.3):
+        super().__init__()
+        assert hidden_dim % (2 if bidirectional else 1) == 0
+        self.gru = nn.GRU(embed_dim, hidden_dim // (2 if bidirectional else 1),
+                          num_layers=num_layers, batch_first=True, bidirectional=bidirectional,
+                          dropout=dropout if num_layers > 1 else 0.0)
+        self.head = nn.Sequential(nn.LayerNorm(hidden_dim), nn.ReLU(), nn.Dropout(dropout),
+                                  nn.Linear(hidden_dim, 1))
+    def forward(self, x, lengths=None):
+        y, _ = self.gru(x)            # [B,L,H]
+        return self.head(y).squeeze(-1)
+###
+
+class SCFTokenTransformer(nn.Module):
+    def __init__(self, embed_dim=1280, model_dim=512, num_layers=4, nhead=8, drop=0.1, norm_first=True):
+        super().__init__()
+        assert model_dim % nhead == 0
+        self.inp = nn.Linear(embed_dim, model_dim)
+        layer = nn.TransformerEncoderLayer(
+            d_model=model_dim, nhead=nhead,
+            dim_feedforward=model_dim*4, dropout=drop,
+            activation="gelu", batch_first=True, norm_first=norm_first
+        )
+        self.enc = nn.TransformerEncoder(layer, num_layers=num_layers)
+        self.head = nn.Sequential(nn.LayerNorm(model_dim), nn.Dropout(drop), nn.Linear(model_dim, 1))
+
+    def forward(self, x, key_padding_mask=None):
+        assert x.dim() == 3
+        x = x.float().contiguous()
+
+        if key_padding_mask is not None:
+            # must be bool on SAME device as x
+            key_padding_mask = key_padding_mask.to(device=x.device, dtype=torch.bool)
+            # guard fully-masked rows (length==0)
+            fully_masked = key_padding_mask.all(dim=1)
+            if fully_masked.any():
+                key_padding_mask = key_padding_mask.clone()
+                key_padding_mask[fully_masked, 0] = False
+
+        h = self.inp(x)
+        if not torch.isfinite(h).all():
+            raise RuntimeError("NaN/Inf before encoder")
+
+        h = self.enc(h, src_key_padding_mask=key_padding_mask)
+        if not torch.isfinite(h).all():
+            raise RuntimeError("NaN/Inf after encoder")
+
+        out = self.head(h).squeeze(-1)
+        return out
+
+####
+
+class BNChannels(nn.Module):
+    def __init__(self, c): super().__init__(); self.bn = nn.BatchNorm1d(c)
+    def forward(self, x):  # x: [B, L, C]
+        return self.bn(x.transpose(1,2)).transpose(1,2)
+
+class DepthwiseConv1d(nn.Module):
+    def __init__(self, c, k=9):
+        super().__init__()
+        self.conv = nn.Conv1d(c, c, k, groups=c, padding=k//2)
+    def forward(self, x):  # [B, L, C]
+        return self.conv(x.transpose(1,2)).transpose(1,2)
+
+class ConformerBlock(nn.Module):
+    def __init__(self, d, nhead=8, drop=0.1, k=9):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(d)
+        self.attn  = nn.MultiheadAttention(d, nhead, dropout=drop, batch_first=True)
+        self.norm2 = nn.LayerNorm(d)
+        self.conv  = nn.Sequential(
+            nn.Linear(d, 2*d), nn.GLU(dim=-1),
+            DepthwiseConv1d(d, k=k),
+            BNChannels(d),           # correct channel BN
+            nn.ReLU(),
+            nn.Linear(d, d),
+            nn.Dropout(drop)
+        )
+        self.norm3 = nn.LayerNorm(d)
+        self.ffn   = nn.Sequential(nn.Linear(d, 4*d), nn.GELU(), nn.Dropout(drop), nn.Linear(4*d, d))
+
+    def forward(self, x, key_padding_mask=None):
+        # MHSA with guard against all-pad rows
+        kpm = key_padding_mask
+        if kpm is not None:
+            kpm = kpm.to(dtype=torch.bool, device=x.device)
+            fully_masked = kpm.all(dim=1)
+            if fully_masked.any():
+                kpm = kpm.clone()
+                kpm[fully_masked, 0] = False
+
+        x = x + self.attn(self.norm1(x), self.norm1(x), self.norm1(x),
+                          key_padding_mask=kpm, need_weights=False)[0]
+        xc = self.norm2(x)
+        x  = x + self.conv(xc)
+        return x + self.ffn(self.norm3(x))
+
+class SCFTokenConformerLite(nn.Module):
+    def __init__(self, embed_dim=1280, d=512, layers=4, nhead=8, drop=0.1, k=9):
+        super().__init__()
+        assert d % nhead == 0
+        self.proj = nn.Linear(embed_dim, d)
+        self.blocks = nn.ModuleList([ConformerBlock(d, nhead=nhead, drop=drop, k=k) for _ in range(layers)])
+        self.out = nn.Sequential(nn.LayerNorm(d), nn.Dropout(drop), nn.Linear(d, 1))
+    def forward(self, x, key_padding_mask=None):
+        x = self.proj(x.float().contiguous())
+        kpm = key_padding_mask.to(torch.bool, device=x.device) if key_padding_mask is not None else None
+        for blk in self.blocks:
+            x = blk(x, key_padding_mask=kpm)
+        return self.out(x).squeeze(-1)
+
+
+class SCFTokenConformerLite(nn.Module):
+    def __init__(self, embed_dim=1280, d=512, layers=4, nhead=8, drop=0.1, k=9):
+        super().__init__()
+        assert d % nhead == 0
+        self.proj = nn.Linear(embed_dim, d)
+        self.blocks = nn.ModuleList([ConformerBlock(d, nhead=nhead, drop=drop, k=k) for _ in range(layers)])
+        self.out = nn.Sequential(nn.LayerNorm(d), nn.Dropout(drop), nn.Linear(d, 1))
+    def forward(self, x, key_padding_mask=None):
+        h = self.proj(x).float().contiguous()
+        if key_padding_mask is not None:
+            key_padding_mask = key_padding_mask.to(torch.bool)
+        for blk in self.blocks:
+            h = blk(h, key_padding_mask=key_padding_mask)
+        return self.out(h).squeeze(-1)
+
+
+
+####
+
+class gMLPBlock(nn.Module):
+    def __init__(self, d, drop=0.1):
+        super().__init__()
+        self.norm = nn.LayerNorm(d)
+        self.fc1  = nn.Linear(d, 2*d)
+        self.fc2  = nn.Linear(d, d)
+        self.drop = nn.Dropout(drop)
+    def forward(self, x):
+        h = self.norm(x)
+        u, v = self.fc1(h).chunk(2, dim=-1)   # gated MLP
+        y = self.fc2(u * torch.sigmoid(v))
+        return x + self.drop(y)
+
+class SCFTokengMLP(nn.Module):
+    def __init__(self, embed_dim=1280, d=512, layers=6, drop=0.1):
+        super().__init__()
+        self.proj = nn.Linear(embed_dim, d)
+        self.blocks = nn.Sequential(*[gMLPBlock(d, drop) for _ in range(layers)])
+        self.head = nn.Sequential(nn.LayerNorm(d), nn.Dropout(drop), nn.Linear(d, 1))
+    def forward(self, x):  # [B,L,E]
+        h = self.proj(x); h = self.blocks(h)
+        return self.head(h).squeeze(-1)
+
+
+
+
+
 
 
 #smoothed

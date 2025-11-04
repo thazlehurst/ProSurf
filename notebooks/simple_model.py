@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from torch.utils.data import Dataset, DataLoader
 
-from deepscf.data.dataset import ProteinDataset
+from deepscf.data.dataset import ProteinSCFDataset
 
 # Load ESM model
 model, alphabet = esm.pretrained.esm2_t33_650M_UR50D()
@@ -18,7 +18,7 @@ model = model.to(device)
 def get_per_residue_embeddings(sequences):
     """Extract per-residue embeddings from ESM."""
     model.eval()
-    dataset = ProteinDataset(sequences)
+    dataset = ProteinSCFDataset(sequences)
     # Define batch size
     batch_size = 2
     # Create DataLoader

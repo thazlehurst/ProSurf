@@ -1,3 +1,4 @@
+from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
@@ -20,5 +21,19 @@ def plot_distance_comparison(ax :Axes,target, pred, name, row_idx, col_idx, num_
         ax.set_xticklabels([])
 
     # Add name as title or label
-    ax.set_title(name, fontsize=5)
+    ax.set_title(name[:name.find("OS")], fontsize=6)
     # ax.set_title("Predicted vs. True SCF")
+
+
+def loss_plot(history,save_loc):
+    plt.figure(figsize=(6,4))
+    plt.plot(history["train_loss"], label="Train Loss", lw=2)
+    plt.plot(history["val_loss"], label="Validation Loss", lw=2)
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.title("Training vs Validation Loss")
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(save_loc)
+    plt.close()

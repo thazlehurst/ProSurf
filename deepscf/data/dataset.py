@@ -9,7 +9,7 @@ from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 
 from deepscf.utils.args.dataset_args import DatasetArgs
-from deepscf.utils.embedding import embeddingESM
+from deepscf.utils.embedding import embeddingESM, embeddingProtT
 
 from deepscf import ROOT_PATH, START_TIMESTAMP, logger, LOGGING_PATH, CACHE_PATH, DEVICE
 
@@ -21,8 +21,10 @@ def collate_fn(batch):
     embeddings, targets, names = zip(*batch)  # Extract lists of embeddings & targets
 
     # Convert lists to tensors
-    embeddings = [torch.tensor(e.detach().clone(), dtype=torch.float32) for e in embeddings]
-    targets = [torch.tensor(t.detach().clone(), dtype=torch.float32) for t in targets]
+    # embeddings = [torch.tensor(e.detach().clone(), dtype=torch.float32) for e in embeddings]
+    embeddings = [e.squeeze().to(dtype=torch.float32) for e in embeddings]
+    # targets = [torch.tensor(t.detach().clone(), dtype=torch.float32) for t in targets]
+    targets =[t.to(dtype=torch.float32) for t in targets]
 
     # Find max sequence length in the batch
     max_len = max(e.shape[0] for e in embeddings)
@@ -37,18 +39,18 @@ def collate_fn(batch):
 
 
 class CachedDataset(Dataset):
-    def __init__(self, dst_args: DatasetArgs, cache_dir=None, esm_model=None, **params):
+    def __init__(self, dst_args: DatasetArgs, cache_dir=None, model=None, **params):
         if cache_dir is None:
             cache_dir = CACHE_PATH
         self.cache_dir = cache_dir
         os.makedirs(cache_dir, exist_ok=True)
         self.dst_args = dst_args
-        self.esm_model = esm_model
+        self.model = model
 
 
         # Generate a unique hash key from the parameters
-        param_str = repr(sorted(params.items()))
-        self.hash_key = hashlib.md5(param_str.encode()).hexdigest()
+        # param_str = repr(sorted(params.items()))
+        self.hash_key = hashlib.md5(self.model.encode()).hexdigest()
         self.cache_path = os.path.join(cache_dir, f"{self.hash_key}.pkl")
         if self.dst_args.force_recache:
             logger.info(f"Forced recaching..")
@@ -78,14 +80,18 @@ class CachedDataset(Dataset):
         return len(self.data['sequences'])
 
     def __getitem__(self, idx):
-        return torch.tensor(self.data['embeddings'][idx], dtype=torch.float32), torch.tensor(self.data['scf_targets'] [idx], dtype=torch.float32), self.data['protein_names'][idx]
+        # return torch.tensor(self.data['embeddings'][idx], dtype=torch.float32), torch.tensor(self.data['scf_targets'] [idx], dtype=torch.float32), self.data['protein_names'][idx]
+        emb = self.data['embeddings'][idx]
+        target = torch.tensor(self.data['scf_targets'][idx], dtype=torch.float32)
 
-class ProteinSCFDataset(CachedDataset):
+        return emb.detach().clone().to(torch.float32), target, \
+        self.data['protein_names'][idx]
+class ProteinSCFDatasetESM(CachedDataset):
     """Dataset to map per-residue ESM embeddings to SCF (n,2) targets."""
 
     def _build_dataset(self,processed_data: list):
         # 2. Get embeddings
-        ESM = embeddingESM(self.esm_model,DEVICE)
+        ESM = embeddingESM(self.model,DEVICE)
 
         # 3. Get dataSCF dataset with embeddings
         logger.info("processing sequences...")
@@ -101,7 +107,7 @@ class ProteinSCFDataset(CachedDataset):
             name = data[0]
             sequence = data[1]
             scf = data[2]
-            embedding = ESM.get_per_residue_embeddings(sequence)
+            embedding = ESM.get_per_residue_embeddings(sequence) # ( len(sequence) x 1280)
 
             names.append(name)
             sequences.append(sequence)
@@ -115,12 +121,44 @@ class ProteinSCFDataset(CachedDataset):
 
         return self.data
 
+class ProteinSCFDatasetProtT(CachedDataset):
+    """Dataset to map per-residue ProtTrans to SCF (n,2) targets."""
 
+    def _build_dataset(self, processed_data: list):
+        # 2. Get embeddings
+        ProtT = embeddingProtT(DEVICE)
 
+        # 3. Get dataSCF dataset with embeddings
+        logger.info("processing sequences...")
+        names = []
+        sequences = []
+        embeddings = []
+        scf_targets = []
+        self.data = {}
+
+        # check if embeddings already exist:
+
+        for data in tqdm(processed_data):
+            name = data[0]
+            sequence = data[1]
+            scf = data[2]
+            embedding = ProtT.get_per_residue_embeddings(sequence) # gives embedding 1024 long
+            ##### figure out why embedding is 1 longer than scf/sequence
+            names.append(name)
+            sequences.append(sequence)
+            embeddings.append(embedding[0])
+            scf_targets.append(scf)
+
+        self.data['protein_names'] = names
+        self.data['sequences'] = sequences
+        self.data['embeddings'] = embeddings
+        self.data['scf_targets'] = scf_targets
+
+        return self.data
 
 if __name__ == '__main__':
     # Create dataset
-    dataset = ProteinSCFDataset(sequences)
+    dataset = ProteinSCFDatasetESM(sequences)
 
     # Define batch size
     batch_size = 2

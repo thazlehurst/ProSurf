@@ -17,7 +17,7 @@ from tqdm import tqdm
 import torch
 from torch.utils.tensorboard import SummaryWriter  # Import TensorBoard
 
-from deepscf.data.dataset import ProteinSCFDataset, collate_fn
+from deepscf.data.dataset import ProteinSCFDatasetESM, collate_fn
 from deepscf.models.models import TransformerSCFPredictor, LSTM_SCFPredictor, TransformerLSTM_SCFPredictor, \
     SCFTransformerRegressor, BarebonesTransformerRegressor, PerResidueMLP, SimpleHybrid, \
     RelativeTransformerSCFRegressor, ConvSCFRegressor, ESM_CNN_BiLSTM_GlobalRegressor, \
@@ -126,7 +126,7 @@ def main():
     #     embeddings.append(embedding)
     #     scfs.append(scf)
 
-    full_dataset = ProteinSCFDataset(dst_args = dataset_args, processed_data = processed_data, esm_model=  dataset_args.esm_model)
+    full_dataset = ProteinSCFDatasetESM(dst_args = dataset_args, processed_data = processed_data, esm_model=  dataset_args.esm_model)
     # full_dataset = ProteinSCFDataset(sequences, embeddings, scfs)
 
     # Split dataset into train (80%) and test (20%)

@@ -86,6 +86,7 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
         protein_name = matched_entry.iloc[0]["Organism Name"]
         sequence = matched_entry.iloc[0]["Sequence"]
         scf = np.array(dist_data[:,1])
+        protein_id = matched_entry.iloc[0]["Identifier"]
 
         if len(sequence) != len(scf):
             print(f"Sequence length mismatch")
@@ -94,7 +95,8 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
 
         # Append the tuple (Protein Name, Sequence)
         i[0] += 1
-        results.append((protein_name, sequence,scf))
+        results.append((protein_name, sequence,scf, protein_id))
+        print(f"processed {protein_id}")
 
     # Open a file and use dump()
     with open(cache_path, 'wb') as f:
