@@ -198,9 +198,44 @@ def extract_dist_data_np(dist_file_path):
         return np.empty((0, 2))  # Return an empty NumPy array if an error occurs
 
 
+def process_class_data(raw_data_path):
+    """
+    :param raw_data_path: Path to the raw data.
+    :param final_df: DataFrame containing extracted data to match against.
+    :return: A list of dictionaries containing extracted and matched data.
+    """
 
+    # Read only the desired columns
+    columns_to_read = [
+        "Protein ID",
+        "Cluster",
+        "Tall Start Feature",
+        "Tall End Feature",
+        "Tall Middle Feature",
+        "Multiple Tall Feature"
+    ]
+
+    # Load the Excel file (reads first sheet by default)
+    df = pd.read_excel(raw_data_path, usecols=columns_to_read)
+
+    return df
+
+
+def align_metadata(names_seq, meta_data, name_col="Protein ID", value_col="Cluster"):
+    """
+    Aligns metadata values to the list of names_seq.
+    Returns an array of same length as names_seq, with matched meta-data values
+    (NaN if not found).
+    """
+    # Build mapping dict from meta_data
+    mapping = dict(zip(meta_data[name_col], meta_data[value_col]))
+
+    # Map each name (NaN if not found)
+    aligned_values = [mapping.get(n, np.nan) for n in names_seq]
+    return np.array(aligned_values, dtype=object)
 
 
 if __name__ == "__main__":
-    process_raw_data("C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw")
+    process_class_data("D:\\deepscf_data\\dbscan_cluster_results.xlsx")
+    # process_raw_data("C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw")
     # extract_dist_data_np('C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw\\Finished_files\\1-cys_peroxiredoxin_arodiopsis\\totalmo.dist')

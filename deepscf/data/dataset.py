@@ -139,7 +139,7 @@ class ProteinSCFDatasetProtT(CachedDataset):
         # check if embeddings already exist:
 
         for data in tqdm(processed_data):
-            name = data[0]
+            name = data[3]
             sequence = data[1]
             scf = data[2]
             embedding = ProtT.get_per_residue_embeddings(sequence) # gives embedding 1024 long
@@ -155,6 +155,7 @@ class ProteinSCFDatasetProtT(CachedDataset):
         self.data['scf_targets'] = scf_targets
 
         return self.data
+
 
 if __name__ == '__main__':
     # Create dataset

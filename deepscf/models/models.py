@@ -94,6 +94,7 @@ class SCFPredictorLSTMTokenwise(nn.Module):
             else:
                 raise ValueError("pool must be None | 'mean' | 'last'")
         return token_feats, logits, seq_feats
+
 # works ok
 class SCFTokenBiGRU(nn.Module):
     def __init__(self, embed_dim=1280, hidden_dim=512, num_layers=1, bidirectional=True, dropout=0.3):

@@ -12,8 +12,13 @@ matplotlib~=3.10.0
 colorama~=0.4.6
 tqdm~=4.67.1
 terminaltables
+tensorboard
+fair-esm
+transformers
+dill
+openpyxl
 
-torch~=2.6.0+cu126
+torch~=2.9.1+cu126
 scikit-learn~=1.6.1
 PyYAML~=6.0.2
 loguru~=0.7.3

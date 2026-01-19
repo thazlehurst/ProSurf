@@ -2,10 +2,14 @@ import pickle
 from pathlib import Path
 
 import os
+
+import pandas as pd
 import torch.nn.functional as F
 
 from deepscf.training.train_ulits import TrainConfig, EarlyStopper
 from deepscf.utils.args.dataset_args import DatasetArgs
+from deepscf.visualization.clustering import tsne_from_pca, plot_tsne_by_category, plot_tsne_by_value, \
+    build_df_with_meta, tsne_from_pca_or_umap
 
 os.environ['CUDA_LAUNCH_BLOCKING'] = "1"
 
@@ -23,7 +27,7 @@ from deepscf.data.dataset import ProteinSCFDatasetProtT, collate_fn
 from deepscf.models.models import *
 from deepscf.models.BiLSTM import TokenAWDLSTM, build_scf_awdlstm
 from deepscf.utils.args.training_args import TrainingArgs
-from deepscf.utils.data_utils import process_raw_data
+from deepscf.utils.data_utils import process_raw_data, process_class_data, align_metadata
 from deepscf.utils.embedding import embeddingESM
 
 from deepscf import ROOT_PATH, START_TIMESTAMP, logger, LOGGING_PATH, DEVICE
@@ -35,10 +39,9 @@ from argparse import ArgumentParser, Namespace
 from dill.source import getsource
 from typing import Optional, Callable, Dict, Any
 from functools import partial
-from deepscf.utils.cluster_preds import (
-    SeqFeatureCfg, ClusterCfg,
-    build_sequence_embeddings_from_lists,
-    cluster_sequences, plot_clusters_2d
+from deepscf.utils.pca_features import (
+    collect_sequence_features_with_metadata, pca_fit_transform, plot_explained_variance,
+    cluster_in_pca, summarize_clusters, plot_scatter_2d, embed_umap_or_tsne
 )
 
 import yaml
@@ -153,10 +156,25 @@ def main():
     # Create DataLoaders
     loader = DataLoader(full_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
 
+    def remap_head_keys(sd: dict) -> dict:
+        sd = sd.copy()
+        # Old -> new
+        if "head.0.weight" in sd: sd["ln.weight"] = sd.pop("head.0.weight")
+        if "head.0.bias" in sd: sd["ln.bias"] = sd.pop("head.0.bias")
+        if "head.3.weight" in sd: sd["out.weight"] = sd.pop("head.3.weight")
+        if "head.3.bias" in sd: sd["out.bias"] = sd.pop("head.3.bias")
+        # Drop any leftover 'head.*' if present
+        for k in list(sd.keys()):
+            if k.startswith("head."):
+                sd.pop(k)
+        return sd
+
 
     scf_model = SCFPredictorLSTMTokenwise(embed_dim=1024,num_layers=training_args.lstm_layers).to(DEVICE) #SCFPredictorLSTMTokenwise works ok
     checkpoint = torch.load(load_path_best, map_location=DEVICE)
-    scf_model.load_state_dict(checkpoint["model_state"])
+    sd = remap_head_keys(checkpoint["model_state"])
+    scf_model.load_state_dict(sd)
+    # scf_model.load_state_dict(checkpoint["model_state"]) only use other line if not retrained
 
     preds, targets, names = get_all_predictions(scf_model, loader, DEVICE)
 
@@ -178,23 +196,104 @@ def main():
     plt.savefig(LOGGING_PATH / f'Predictions.png')
 
 
+
+    meta_data = process_class_data("D:\\deepscf_data\\dbscan_cluster_results.xlsx")
     # clustering
-    # 1) Build per-sequence features (choose one)
-    # A) Compact stats (good default, robust):
-    # 1) Turn each sequence into a fixed-size vector
-    # X = build_sequence_embeddings_from_lists(
-    #     preds,
-    #     SeqFeatureCfg(mode="summaries", n_quantiles=8, include_derivatives=True, include_fft_energy=True)
+    X_seq, y_mean, names_seq, lengths = collect_sequence_features_with_metadata(scf_model, loader, device=DEVICE)
+
+
+    # 1) PCA
+    Z_seq, pca, scaler = pca_fit_transform(X_seq, n_components=30, standardize=True)
+    plot_explained_variance(pca, top=30)
+
+
+    # 2) Cluster in PCA space (auto-choose k)
+    labels, centers, k = cluster_in_pca(Z_seq[:, :10], k=None, k_min=2, k_max=10)
+
+    # 3) Summaries per cluster (size, mean target, mean length, examples)
+    summary = summarize_clusters(labels, y_mean, lengths, names_seq, topn=3)
+    for s in summary:
+        print(f"Cluster {s['cluster']}: n={s['n']}, mean_target={s['mean_target']:.4f}, "
+              f"mean_len={s['mean_length']:.1f}, examples={s['examples']}")
+
+    # 4) Visuals in PCA space (PC1 vs PC2)
+    # plot_scatter_2d(Z_seq[:, :2], labels, title="PCA (2D) colored by cluster", cmap="tab10")
+    plot_scatter_2d(Z_seq[:, :2], y_mean, title="PCA (2D) colored by mean SCF", cmap="viridis")
+
+    # 5) UMAP (or t-SNE fallback) on top PCs
+    Z2, meth = embed_umap_or_tsne(Z_seq, n_components_use=5)#10
+    plot_scatter_2d(Z2, labels, title=f"{meth} of PCA features (colored by cluster)", cmap="tab10")
+    plot_scatter_2d(Z2, y_mean, title=f"{meth} of PCA features (colored by mean SCF)", cmap="plasma")
+
+    df = pd.DataFrame({
+        "name": names_seq,
+        "cluster": labels,
+        "pc1": Z_seq[:, 0],
+        "pc2": Z_seq[:, 1],
+        "mean_target": y_mean,
+        "length": lengths,
+    })
+
+    # add meta data column
+    df["class"] = align_metadata(names_seq, meta_data, name_col="Protein ID", value_col="Cluster")
+    df_copy = df.copy()
+    # colour by class
+    plt.figure(figsize=(6, 5))
+    for c in sorted(df["class"].dropna().unique()):
+        sel = df["class"] == c
+        plt.scatter(df.loc[sel, "pc1"], df.loc[sel, "pc2"], s=20, alpha=0.8, label=c)
+    plt.legend()
+    plt.title("PCA (Cluster)")
+    plt.show()
+
+    plt.figure(figsize=(6, 5))
+
+    plt.scatter(
+        df["pc1"],
+        df["pc2"],
+        c=df["length"],  # colour by length
+        s=20,
+        alpha=0.8,
+        cmap="viridis"  # (optional) choose a colormap
+    )
+
+    plt.colorbar(label="length")
+    plt.title("PCA (coloured by length)")
+    plt.xlabel("PC1")
+    plt.ylabel("PC2")
+    plt.show()
+
+    # names_seq: list[str]  (length N)
+    # Z_seq: np.ndarray shape [N, d]  (your PCA sequence features)
+    # meta_data: pandas DataFrame with those columns
+
+    df = build_df_with_meta(names_seq, Z_seq, meta_data)
+
+    plot_scatter_2d(Z2, df["Cluster"], title=f"UMAP of PCA features (colored by mean SCF)", cmap="tab10")
+
+
+
+    Z2 = tsne_from_pca(Z_seq, n_use=20,
+                       perplexity=10, #try 10, 30, 50, 100
+                       learning_rate=500, #try 50-500
+                       n_iter=2000, random_state=42)
+
+    # Z2 = tsne_from_pca_or_umap(
+    #     Z_seq, n_use=30, use_umap=True,
+    #     umap_dim=10, umap_neighbors=50, umap_min_dist=0.05,
+    #     perplexity=50, learning_rate=500, n_iter=5000
     # )
-    X = build_sequence_embeddings_from_lists(preds, SeqFeatureCfg(mode="interp", interp_len=256, include_derivatives=True))
-    # 2) Cluster (auto-picks k with silhouette when using kmeans/gmm)
-    res = cluster_sequences(X, ClusterCfg(algo="kmeans", k_min=2, k_max=12, scale=True, pca_dim=50))
 
-    print("Chosen k:", res.k)
-    print("Cluster sizes:", {int(l): int((res.labels == l).sum()) for l in np.unique(res.labels)})
+    # Categorical colour (Cluster) — ignores non-matches automatically
+    plot_tsne_by_category(Z2, df, col="Cluster", title="t-SNE by Cluster", savepdf=True)
 
-    # 3) Visualise
-    plot_clusters_2d(res.proj2d, res.labels, title="Sequence clusters from tokenwise predictions")
+    # Numeric meta columns — each plot auto-ignores NaNs/non-matches
+    for col in ["Tall Start Feature", "Tall End Feature", "Tall Middle Feature", "Multiple Tall Feature"]:
+        if col in df.columns:
+            plot_tsne_by_value(Z2, df, col, title=f"t-SNE by {col}")
+
+    df['length'] = df_copy['length'].values
+    plot_tsne_by_value(Z2, df, "length", title=f"t-SNE by {"length"}")
 
 
 if __name__ == "__main__":
