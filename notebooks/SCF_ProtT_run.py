@@ -106,7 +106,7 @@ def default_loss(beta: float) -> Callable:
 def get_all_predictions(model, loader, device):
     model.eval()
     preds_list, targets_list, names_list = [], [], []
-    for (embeddings, targets, names) in loader:
+    for (embeddings, targets, target_maks, names) in loader:
         embeddings, targets = embeddings.to(device), targets.to(device)
 
         # Create padding mask (1 = ignore, 0 = keep)
@@ -148,7 +148,7 @@ def main():
     # # 2. Get embeddings
 
 
-    full_dataset = ProteinSCFDatasetProtT(dst_args = dataset_args, processed_data = processed_data, model='ProtT')
+    full_dataset = ProteinSCFDatasetProtT(dst_args = dataset_args, processed_data = processed_data, processed_path = processed_path, model='ProtT')
 
     # Define batch size
     batch_size = 2
@@ -285,7 +285,8 @@ def main():
     # )
 
     # Categorical colour (Cluster) — ignores non-matches automatically
-    plot_tsne_by_category(Z2, df, col="Cluster", title="t-SNE by Cluster", savepdf=True)
+    plot_tsne_by_category(Z2, df, col="Cluster", title="t-SNE by Cluster", savepdf=True, savecsv=True)
+    # CLuster ID, Protein name, coords
 
     # Numeric meta columns — each plot auto-ignores NaNs/non-matches
     for col in ["Tall Start Feature", "Tall End Feature", "Tall Middle Feature", "Multiple Tall Feature"]:

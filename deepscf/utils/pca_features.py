@@ -29,7 +29,7 @@ def collect_sequence_features_with_metadata(model, loader, device="cuda"):
     model.eval()
     X_list, y_list, names_list, len_list = [], [], [], []
 
-    for (emb, tgt, names) in loader:
+    for (emb, tgt,_, names) in loader:
         emb = emb.to(device, non_blocking=True)          # [B,L,E]
         tgt = tgt.to(device, non_blocking=True)          # [B,L]
         B, L, _ = emb.shape
@@ -45,7 +45,7 @@ def collect_sequence_features_with_metadata(model, loader, device="cuda"):
         # mean target per sequence (valid tokens only)
         valid = ~mask_pad                                 # [B,L]
         denom = valid.sum(dim=1).clamp(min=1).unsqueeze(1)
-        y_mean_b = (tgt * valid).sum(dim=1) / denom.squeeze(1)   # [B]
+        y_mean_b = (tgt.squeeze() * valid).sum(dim=1) / denom.squeeze(1)   # [B]
 
         X_list.append(seq_feats.detach().cpu().numpy())
         y_list.append(y_mean_b.detach().cpu().numpy())

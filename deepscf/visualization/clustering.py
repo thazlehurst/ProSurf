@@ -13,6 +13,11 @@ def _norm(n: str) -> str:
     n = n.split('_')[0]                   # keep leftmost token
     return n.strip()
 
+def _merge_key(n: str) -> str:
+    # Compact ID for robust matching: remove whitespace and underscores.
+    n = _norm(n)
+    return n.replace(" ", "").replace("_", "")
+
 def build_df_with_meta(names_seq, Z_seq, meta_data):
     # fix column typo if present
     if "Tall End Feature" not in meta_data.columns and "Tell End Feature" in meta_data.columns:
@@ -20,12 +25,13 @@ def build_df_with_meta(names_seq, Z_seq, meta_data):
 
     # prepare meta mapping dicts keyed by normalised Protein ID
     meta = meta_data.copy()
-    meta["__norm__"] = meta["Protein ID"].map(_norm)
+    meta["Protein ID"] = meta["Protein ID"].astype(str).str.replace(r"[ _]+", "", regex=True).str.strip()
+    meta["__norm__"] = meta["Protein ID"].map(_merge_key)
     meta = meta.drop_duplicates("__norm__", keep="first")
 
     # base df length == len(names_seq)
     df = pd.DataFrame({"name": names_seq})
-    df["__norm__"] = df["name"].map(_norm)
+    df["__norm__"] = df["name"].map(_merge_key)
 
     # left-merge (keeps all names_seq; unmatched -> NaN)
     df = df.merge(
@@ -33,7 +39,38 @@ def build_df_with_meta(names_seq, Z_seq, meta_data):
               "Tall Start Feature", "Tall End Feature",
               "Tall Middle Feature", "Multiple Tall Feature"]],
         on="__norm__", how="left"
-    ).drop(columns="__norm__")
+    )
+
+    # Fallback matching: handle cases where one ID is a shortened/extended version
+    # of the other after normalization.
+    value_cols = [
+        "Protein ID", "Cluster", "Tall Start Feature", "Tall End Feature",
+        "Tall Middle Feature", "Multiple Tall Feature"
+    ]
+    miss = df["Protein ID"].isna()
+    if miss.any():
+        meta_match = meta[["__norm__"] + value_cols].drop_duplicates("__norm__", keep="first")
+        meta_keys = meta_match["__norm__"].tolist()
+        meta_by_key = meta_match.set_index("__norm__")
+
+        for i in df.index[miss]:
+            key = df.at[i, "__norm__"]
+            if not isinstance(key, str) or key == "":
+                continue
+
+            candidates = [
+                mk for mk in meta_keys
+                if mk.startswith(key) or key.startswith(mk) or (key in mk) or (mk in key)
+            ]
+            if not candidates:
+                continue
+
+            # Prefer closest length, then shorter candidate for deterministic tie-break.
+            best = min(candidates, key=lambda mk: (abs(len(mk) - len(key)), len(mk)))
+            for c in value_cols:
+                df.at[i, c] = meta_by_key.at[best, c]
+
+    df = df.drop(columns="__norm__")
 
     # attach first two PCs just for reference/plots
     df["pc1"] = Z_seq[:, 0]
@@ -91,10 +128,11 @@ def tsne_from_pca_or_umap(
     return Z2
 
 # --- 3) Safe plotting that ignores NaNs and keeps shapes consistent ---
-def plot_tsne_by_category(Z2, df, col="Cluster", title=None, savepdf=False):
+def plot_tsne_by_category(Z2, df, col="Cluster", title=None, savepdf=False, savecsv=False, csv_path=None):
     # mask only rows that have a value for this column
     m = df[col].notna().to_numpy()           # length N
     Z2m = Z2[m]                              # filtered points
+    Z2names = df['name'][m]
     cats = df.loc[m, col].astype("category")
     plt.figure(figsize=(6,5))
     cmap = plt.cm.get_cmap("tab10", len(cats.cat.categories))
@@ -106,6 +144,11 @@ def plot_tsne_by_category(Z2, df, col="Cluster", title=None, savepdf=False):
     plt.tight_layout()
     if savepdf:
         plt.savefig(LOGGING_PATH / f"tsne_by_category_{col}.pdf")
+    if savecsv:
+        out_path = csv_path or (LOGGING_PATH / f"tsne_by_category_{col}.csv")
+        pd.DataFrame(
+            {"x": Z2m[:, 0], "y": Z2m[:, 1], col: cats.astype(str).to_numpy(), "protein": Z2names}
+        ).to_csv(out_path, index=False)
     plt.show()
     plt.close()
 

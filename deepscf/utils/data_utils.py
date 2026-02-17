@@ -1,12 +1,87 @@
 import logging
 import pickle
 from pathlib import Path
-
 import numpy as np
 import pandas as pd
 
 from deepscf import ROOT_PATH, logger
 # ROOT_PATH = Path(__file__).parent.parent.parent
+
+
+def _read_fasta_records(fasta_path: Path):
+    records = []
+    current_header = None
+    seq_chunks = []
+
+    with fasta_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith(">"):
+                if current_header is not None:
+                    records.append(
+                        {
+                            "id": current_header.split()[0],
+                            "description": current_header,
+                            "sequence": "".join(seq_chunks),
+                        }
+                    )
+                current_header = line[1:]
+                seq_chunks = []
+            else:
+                seq_chunks.append(line)
+
+    if current_header is not None:
+        records.append(
+            {
+                "id": current_header.split()[0],
+                "description": current_header,
+                "sequence": "".join(seq_chunks),
+            }
+        )
+
+    return records
+
+
+def check_and_load_single_xlsx_and_fasta(raw_data_folder):
+    raw_data_folder = Path(raw_data_folder)
+    if not raw_data_folder.exists():
+        raise FileNotFoundError(f"raw_data_folder does not exist: {raw_data_folder}")
+    if not raw_data_folder.is_dir():
+        raise NotADirectoryError(f"raw_data_folder is not a directory: {raw_data_folder}")
+
+    xlsx_files = list(raw_data_folder.glob("*.xlsx"))
+    fasta_files = list(raw_data_folder.glob("*.fasta"))
+
+    if len(xlsx_files) != 1 or len(fasta_files) != 1:
+        raise ValueError(
+            f"Expected exactly one .xlsx and one .fasta in {raw_data_folder}. "
+            f"Found {len(xlsx_files)} .xlsx and {len(fasta_files)} .fasta."
+        )
+
+    xlsx_file = xlsx_files[0]
+    fasta_file = fasta_files[0]
+
+    df = pd.read_excel(xlsx_file)
+    fasta_records = _read_fasta_records(fasta_file)
+
+    return df, fasta_records, xlsx_file, fasta_file
+
+def add_fasta_sequence_column(
+    df,
+    fasta_records,
+    description_col="FASTA_Original_Description",
+    output_col="FASTA_Sequence",
+):
+    if description_col not in df.columns:
+        raise KeyError(f"Missing required column: {description_col}")
+
+    description_to_sequence = {
+        rec["description"]: rec["sequence"] for rec in fasta_records
+    }
+    df[output_col] = df[description_col].map(description_to_sequence)
+    return df
 
 def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
     """
@@ -235,7 +310,45 @@ def align_metadata(names_seq, meta_data, name_col="Protein ID", value_col="Clust
     return np.array(aligned_values, dtype=object)
 
 
+def process_formated_data(raw_data_folder, cache_path = "cached_data.pkl"):
+     # Open a file and use dump()
+     if cache_path is None:
+         cache_file = "cached_data.pkl"
+         cache_path = ROOT_PATH / Path('data/processed') / Path(cache_file)
+     else:
+         cache_path = Path(cache_path)
+
+     i = [0, 0]
+
+     # Load cache if it exists
+     if cache_path.exists():
+         with open(cache_path, "rb") as f:
+             print("Loading cached data...")
+             return pickle.load(f)
+
+     df, fasta_records, xlsx_file, fasta_file = check_and_load_single_xlsx_and_fasta(raw_data_folder)
+     df = add_fasta_sequence_column(df, fasta_records)
+     results = []
+     for index, row in df.iterrows():
+         protein_name = row["FASTA_Original_Description"]
+         sequence = row["FASTA_Sequence"]
+         scf = None
+         protein_id = row["Matched_Key"]
+         results.append((protein_name, sequence, scf, protein_id))
+
+     # Open a file and use dump()
+     with open(cache_path, 'wb') as f:
+         # A new file will be created
+         pickle.dump(results, f)
+
+     return results
+
+
+
+
+
 if __name__ == "__main__":
-    process_class_data("D:\\deepscf_data\\dbscan_cluster_results.xlsx")
+    # process_class_data("D:\\deepscf_data\\dbscan_cluster_results.xlsx")
+    process_formated_data("C:\\Users\\prctha\\CODERepository\\deepscf\\data\\Tom_clustering")
     # process_raw_data("C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw")
     # extract_dist_data_np('C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw\\Finished_files\\1-cys_peroxiredoxin_arodiopsis\\totalmo.dist')
