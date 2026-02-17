@@ -18,7 +18,6 @@ class TrainingArgs(BaseArgs):
         model: str = "LSTM",
         lstm_layers: int = 2,
         epochs: int = 10,
-        esm_layer: int = 33,
         # esmfold: bool = True,
         **kwargs,
     ):
@@ -31,7 +30,6 @@ class TrainingArgs(BaseArgs):
         self.model = model
         self.lstm_layers = lstm_layers
         self.epochs = epochs
-        self.esm_layer = esm_layer
         # self.esmfold = esmfold
 
     @classmethod
@@ -63,12 +61,6 @@ class TrainingArgs(BaseArgs):
         group.add_argument(
             "--epochs", default=10, type=int, help="Number of training epochs"
         )
-        group.add_argument("--esm-layer", default=33, type=int, help="ESM layer to use")
-        # group.add_argument("--esmfold",
-        #                    default=True,
-        #                    type=str2bool,
-        #                    help="ESM fold or not.")
-
         return group
 
 

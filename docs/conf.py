@@ -224,7 +224,7 @@ texinfo_documents = [
         "DeepSCF Documentation",
         "Thomas Hazlehurst",
         "DeepSCF",
-        "A project that takes protein and uses ESM to predict SCF data",
+        "A project that takes protein and uses ProtTrans to predict SCF data",
         "Miscellaneous",
     ),
 ]

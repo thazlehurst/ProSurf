@@ -14,7 +14,6 @@ class DatasetArgs(BaseArgs):
         self,
         cache_path: Union[str, Path],
         force_recache: bool = False,
-        esm_model: str = None,
         **kwargs,
     ):
 
@@ -22,7 +21,6 @@ class DatasetArgs(BaseArgs):
             cache_path = Path(cache_path)
         self.cache_path = cache_path
         self.force_recache = force_recache
-        self.esm_model = esm_model
 
     @classmethod
     def add_args(cls, parser: ArgumentParser) -> _ArgumentGroup:
@@ -36,8 +34,6 @@ class DatasetArgs(BaseArgs):
         group.add_argument(
             "--force-recache", type=bool, default=False, help="Path to the dataset."
         )
-        group.add_argument("--esm-model", default=None, help="ESM fold or not.")
-
         return group
 
 

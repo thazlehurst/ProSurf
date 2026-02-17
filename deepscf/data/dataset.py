@@ -8,7 +8,7 @@ from torch.utils.data import Dataset
 from tqdm import tqdm
 
 from deepscf.utils.args.dataset_args import DatasetArgs
-from deepscf.utils.embedding import embeddingESM, embeddingProtT
+from deepscf.utils.embedding import embeddingProtT
 
 from deepscf import logger, CACHE_PATH, DEVICE
 
@@ -119,44 +119,6 @@ class CachedDataset(Dataset):
             target_mask,
             self.data["protein_names"][idx],
         )
-
-
-class ProteinSCFDatasetESM(CachedDataset):
-    """Dataset to map per-residue ESM embeddings to SCF (n,2) targets."""
-
-    def _build_dataset(self, processed_data: list):
-        # 2. Get embeddings
-        ESM = embeddingESM(self.model, DEVICE)
-
-        # 3. Get dataSCF dataset with embeddings
-        logger.info("processing sequences...")
-        names = []
-        sequences = []
-        embeddings = []
-        scf_targets = []
-        self.data = {}
-
-        # check if embeddings already exist:
-
-        for data in tqdm(processed_data):
-            name = data[0]
-            sequence = data[1]
-            scf = data[2]
-            embedding = ESM.get_per_residue_embeddings(
-                sequence
-            )  # ( len(sequence) x 1280)
-
-            names.append(name)
-            sequences.append(sequence)
-            embeddings.append(embedding)
-            scf_targets.append(scf)
-
-        self.data["protein_names"] = names
-        self.data["sequences"] = sequences
-        self.data["embeddings"] = embeddings
-        self.data["scf_targets"] = scf_targets
-
-        return self.data
 
 
 class ProteinSCFDatasetProtT(CachedDataset):

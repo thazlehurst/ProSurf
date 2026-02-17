@@ -13,7 +13,6 @@ colorama~=0.4.6
 tqdm~=4.67.1
 terminaltables
 tensorboard
-fair-esm
 transformers
 dill
 openpyxl

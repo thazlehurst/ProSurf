@@ -10,7 +10,6 @@ torch.set_float32_matmul_precision("high")  # PyTorch ≥2.0
 class SCFPredictor(nn.Module):
     def __init__(self, embed_dim=1280, hidden_dim=512):
         super().__init__()
-        # self.esm_model = esm_model
         self.regressor = nn.Sequential(
             nn.Linear(embed_dim, hidden_dim),
             nn.LayerNorm(hidden_dim),
@@ -21,7 +20,6 @@ class SCFPredictor(nn.Module):
 
     def forward(self, embeddings):
         # with torch.no_grad():
-        # results = self.esm_model(tokens, repr_layers=[33])
         scf_pred = self.regressor(embeddings).squeeze(-1)  # [batch, seq_len]
         return scf_pred
 
@@ -353,7 +351,7 @@ class GlobalSCFTrendMultiScaleRegressor(nn.Module):
 
     def forward(self, x):
         """
-        x: [B, L, D] - ESM embeddings
+        x: [B, L, D] - ProtTrans embeddings
         Returns:
             out: [B, L] - smoothed SCF prediction
         """
@@ -403,7 +401,7 @@ class GlobalSCFTrendRegressor(nn.Module):
 
     def forward(self, x):
         """
-        x: [B, L, D] - ESM embeddings
+        x: [B, L, D] - ProtTrans embeddings
         Returns:
             out: [B, L] - global SCF prediction
         """
@@ -420,7 +418,7 @@ class GlobalSCFTrendRegressor(nn.Module):
         return out
 
 
-class ESM_DualScaleSCFRegressor(nn.Module):
+class ProtTDualScaleSCFRegressor(nn.Module):
     def __init__(self, embedding_dim=1280, lstm_hidden=256, lstm_layers=2, dropout=0.1):
         super().__init__()
 
@@ -450,7 +448,7 @@ class ESM_DualScaleSCFRegressor(nn.Module):
 
     def forward(self, x, mask=None):
         """
-        x: [B, L, D] - ESM embeddings
+        x: [B, L, D] - ProtTrans embeddings
         Returns: [B, L] final SCF prediction = trend + residual
         """
         B, L, _ = x.shape
@@ -467,7 +465,7 @@ class ESM_DualScaleSCFRegressor(nn.Module):
         return output, trend, residual
 
 
-class ESM_CNN_BiLSTM_GlobalEnhancedRegressor(nn.Module):
+class ProtTCNN_BiLSTM_GlobalEnhancedRegressor(nn.Module):
     def __init__(
         self,
         embedding_dim=1280,
@@ -511,7 +509,7 @@ class ESM_CNN_BiLSTM_GlobalEnhancedRegressor(nn.Module):
 
     def forward(self, x, mask=None):
         """
-        x: [B, L, D] - ESM per-residue embeddings
+        x: [B, L, D] - ProtTrans per-residue embeddings
         mask: [B, L] - padding mask (True = pad)
         """
         B, L, D = x.shape
@@ -557,7 +555,7 @@ class ESM_CNN_BiLSTM_GlobalEnhancedRegressor(nn.Module):
         return out
 
 
-class ESM_CNN_BiLSTM_GlobalRegressor(nn.Module):
+class ProtTCNN_BiLSTM_GlobalRegressor(nn.Module):
     def __init__(
         self,
         embedding_dim=1280,
@@ -590,7 +588,7 @@ class ESM_CNN_BiLSTM_GlobalRegressor(nn.Module):
 
     def forward(self, x, mask=None):
         """
-        x: [B, L, D] - ESM embeddings
+        x: [B, L, D] - ProtTrans embeddings
         mask: [B, L] - True where padding
         Returns: [B, L] - per-residue SCF values
         """
@@ -893,12 +891,12 @@ class SCFTransformerRegressor(nn.Module):
 
         self.embedding_dim = embedding_dim
         self.max_len = max_len
-        self.concat_dim = embedding_dim * 2  # for concatenated position + ESM
+        self.concat_dim = embedding_dim * 2  # for concatenated position + ProtTrans
 
         # Learnable positional encoding
         self.position_embeddings = nn.Embedding(max_len, embedding_dim)
 
-        # Project concatenated [ESM | Position] back to original dim
+        # Project concatenated [ProtTrans | Position] back to original dim
         self.input_proj = nn.Linear(self.concat_dim, embedding_dim)
 
         # Transformer encoder stack
@@ -924,7 +922,7 @@ class SCFTransformerRegressor(nn.Module):
     def forward(self, x, attention_mask=None):
         """
         Args:
-            x: [B, L, D] - ESM per-residue embeddings
+            x: [B, L, D] - ProtTrans per-residue embeddings
             attention_mask: [B, L] - True where padding
         Returns:
             out: [B, L] - SCF predictions per residue
@@ -1019,7 +1017,7 @@ class BarebonesTransformerRegressor(nn.Module):
 
     def forward(self, x, mask=None):
         """
-        x: [B, L, D] ESM per-residue embeddings
+        x: [B, L, D] ProtTrans per-residue embeddings
         mask: [B, L] boolean mask (True = padding)
         Returns: [B, L] SCF values
         """
@@ -1183,3 +1181,4 @@ class TransformerLSTM_SCFPredictor(nn.Module):
         x = self.fc(x)  # Shape: (batch_size, seq_len, 1)
 
         return x
+
