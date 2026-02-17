@@ -5,14 +5,11 @@ import esm
 import numpy as np
 
 # Dummy data: Replace with real data
-protein_sequences = [
-    'MKTAILVLLYTAVASAL',
-    'AVTQRWMVKVYAPVAPAD',
-    'MLTVYQLVFLKAVFTMAQ'
-]
+protein_sequences = ["MKTAILVLLYTAVASAL", "AVTQRWMVKVYAPVAPAD", "MLTVYQLVFLKAVFTMAQ"]
 
 # Simulated SCF values for each sequence (1D length = 300)
 scf_values = [np.random.rand(300) for _ in protein_sequences]
+
 
 # Dataset
 class ProteinSCFDataset(Dataset):
@@ -36,6 +33,7 @@ class ProteinSCFDataset(Dataset):
         scfs = torch.stack(scfs)
         return tokens, scfs
 
+
 # Model
 class SCFPredictor(nn.Module):
     def __init__(self, esm_model, embed_dim=1280, hidden_dim=512, output_dim=300):
@@ -44,7 +42,7 @@ class SCFPredictor(nn.Module):
         self.regressor = nn.Sequential(
             nn.Linear(embed_dim, hidden_dim),
             nn.ReLU(),
-            nn.Linear(hidden_dim, output_dim)
+            nn.Linear(hidden_dim, output_dim),
         )
 
     def forward(self, tokens):
@@ -53,8 +51,9 @@ class SCFPredictor(nn.Module):
             embeddings = results["representations"][33].mean(1)
         return self.regressor(embeddings)
 
+
 # Load pretrained ESM model
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 esm_model, alphabet = esm.pretrained.esm2_t33_650M_UR50D()
 esm_model = esm_model.to(device)
 esm_model.eval()

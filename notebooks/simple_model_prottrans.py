@@ -1,17 +1,19 @@
 from transformers import T5Tokenizer, T5EncoderModel
 import torch
-import re
-from deepscf.data.dataset import ProteinSCFDatasetProtT
-from deepscf import ROOT_PATH, START_TIMESTAMP, logger, LOGGING_PATH, CACHE_PATH, DEVICE
+from deepscf import DEVICE
 from deepscf.utils.embedding import embeddingProtT
 
 device = DEVICE
 
 # Load the tokenizer
-tokenizer = T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_half_uniref50-enc', do_lower_case=False)
+tokenizer = T5Tokenizer.from_pretrained(
+    "Rostlab/prot_t5_xl_half_uniref50-enc", do_lower_case=False
+)
 
 # Load the model
-model = T5EncoderModel.from_pretrained("Rostlab/prot_t5_xl_half_uniref50-enc").to(device)
+model = T5EncoderModel.from_pretrained("Rostlab/prot_t5_xl_half_uniref50-enc").to(
+    device
+)
 
 # only GPUs support half-precision currently; if you want to run on CPU use full-precision (not recommended, much slower)
 if device == torch.device("cpu"):
@@ -52,5 +54,3 @@ print(embedding)
 # emb_0_per_protein = emb_0.mean(dim=0) # shape (1024)
 #
 # print(emb_0_per_protein)
-
-

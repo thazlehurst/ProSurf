@@ -4,7 +4,7 @@
 #   from scf_awdlstm import TokenAWDLSTM, mask_from_lengths, heteroscedastic_nll, build_scf_awdlstm
 #   model = build_scf_awdlstm(embed_dim=1280, hidden_dim=512, num_layers=2, bidirectional=True)
 
-from typing import List, Optional, Tuple
+from typing import List, Optional
 import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
@@ -20,8 +20,10 @@ __all__ = [
 # Helpers
 # -----------------------------
 
+
 class LockedDropout(nn.Module):
     """Variational (time-locked) dropout: same mask across timesteps."""
+
     def __init__(self, p: float) -> None:
         super().__init__()
         self.p = float(p)
@@ -39,6 +41,7 @@ class WeightDrop(nn.Module):
     DropConnect on specified recurrent weight names of an RNN module (e.g. 'weight_hh_l0', 'weight_hh_l0_reverse').
     Adapted from AWD-LSTM implementations.
     """
+
     def __init__(self, module: nn.Module, weights: List[str], p: float = 0.5) -> None:
         super().__init__()
         self.module = module
@@ -85,17 +88,22 @@ def init_lstm_(lstm: nn.LSTM) -> None:
             p.data.zero_()
             # PyTorch gate order: [i, f, g, o]
             hidden = p.numel() // 4
-            p.data[hidden:2 * hidden] = 1.0  # forget gate +1
+            p.data[hidden : 2 * hidden] = 1.0  # forget gate +1
 
 
-def mask_from_lengths(lengths: Optional[List[int]], L: int, device: torch.device) -> Optional[torch.Tensor]:
+def mask_from_lengths(
+    lengths: Optional[List[int]], L: int, device: torch.device
+) -> Optional[torch.Tensor]:
     """
     Build key padding mask [B, L] with True for PAD, given per-sequence lengths.
     Ensures no fully-masked rows (first token forced valid) to avoid attention/LSTM NaNs.
     """
     if lengths is None:
         return None
-    kpm = torch.arange(L, device=device)[None, :] >= torch.as_tensor(lengths, device=device)[:, None]
+    kpm = (
+        torch.arange(L, device=device)[None, :]
+        >= torch.as_tensor(lengths, device=device)[:, None]
+    )
     fully = kpm.all(dim=1)
     if fully.any():
         kpm = kpm.clone()
@@ -103,7 +111,12 @@ def mask_from_lengths(lengths: Optional[List[int]], L: int, device: torch.device
     return kpm  # bool [B,L]
 
 
-def heteroscedastic_nll(mu: torch.Tensor, logvar: torch.Tensor, target: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+def heteroscedastic_nll(
+    mu: torch.Tensor,
+    logvar: torch.Tensor,
+    target: torch.Tensor,
+    mask: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
     """
     Gaussian NLL with per-token variance. Shapes: [B,L] each (after squeeze).
     mask: bool [B,L], True keeps token (i.e., valid positions).
@@ -116,6 +129,7 @@ def heteroscedastic_nll(mu: torch.Tensor, logvar: torch.Tensor, target: torch.Te
 # Model
 # -----------------------------
 
+
 class TokenAWDLSTM(nn.Module):
     """
     Tokenwise AWD-LSTM:
@@ -126,6 +140,7 @@ class TokenAWDLSTM(nn.Module):
     Inputs:  x [B, L, E], optional lengths List[int]
     Outputs: [B, L]  (or [B, L, 2] if heteroscedastic=True -> (mu, logvar))
     """
+
     def __init__(
         self,
         embed_dim: int = 1280,
@@ -134,13 +149,15 @@ class TokenAWDLSTM(nn.Module):
         bidirectional: bool = True,
         drop_i: float = 0.1,
         drop_h: float = 0.3,
-        drop_w: float = 0.0,      # DropConnect p for recurrent weights (0 to disable)
+        drop_w: float = 0.0,  # DropConnect p for recurrent weights (0 to disable)
         head_drop: float = 0.3,
         heteroscedastic: bool = False,
-        use_cudnn: bool = True,   # set False on Windows if cuDNN RNNs act up
+        use_cudnn: bool = True,  # set False on Windows if cuDNN RNNs act up
     ) -> None:
         super().__init__()
-        assert hidden_dim % (2 if bidirectional else 1) == 0, "hidden_dim must divide num_directions"
+        assert (
+            hidden_dim % (2 if bidirectional else 1) == 0
+        ), "hidden_dim must divide num_directions"
         self.hetero = heteroscedastic
         self.use_cudnn = use_cudnn
 
@@ -159,7 +176,9 @@ class TokenAWDLSTM(nn.Module):
 
         # Optional recurrent DropConnect
         if drop_w > 0.0:
-            self.rnn = WeightDrop(self.lstm, weight_names(num_layers, bidirectional), p=drop_w)
+            self.rnn = WeightDrop(
+                self.lstm, weight_names(num_layers, bidirectional), p=drop_w
+            )
         else:
             self.rnn = self.lstm
 
@@ -171,10 +190,10 @@ class TokenAWDLSTM(nn.Module):
 
     def forward(
         self,
-        x: torch.Tensor,                        # [B, L, E]
+        x: torch.Tensor,  # [B, L, E]
         lengths: Optional[List[int]] = None,
-        h0: Optional[torch.Tensor] = None,      # (layers*dirs, B, hidden)
-        c0: Optional[torch.Tensor] = None,      # (layers*dirs, B, hidden)
+        h0: Optional[torch.Tensor] = None,  # (layers*dirs, B, hidden)
+        c0: Optional[torch.Tensor] = None,  # (layers*dirs, B, hidden)
     ) -> torch.Tensor:
         assert x.dim() == 3, f"Expected [B,L,E], got {tuple(x.shape)}"
         x = self.in_norm(x.float())
@@ -185,22 +204,34 @@ class TokenAWDLSTM(nn.Module):
 
         if lengths is not None:
             lens = torch.as_tensor(lengths, device=x.device)
-            packed = pack_padded_sequence(x, lens, batch_first=True, enforce_sorted=False)
+            packed = pack_padded_sequence(
+                x, lens, batch_first=True, enforce_sorted=False
+            )
             try:
                 with cudnn_ctx:
-                    y_packed, _ = self.rnn(packed, (h0, c0) if (h0 is not None and c0 is not None) else None)
+                    y_packed, _ = self.rnn(
+                        packed,
+                        (h0, c0) if (h0 is not None and c0 is not None) else None,
+                    )
             except RuntimeError:
                 # fallback without cuDNN if it misbehaves
                 with torch.backends.cudnn.flags(enabled=False):
-                    y_packed, _ = self.rnn(packed, (h0, c0) if (h0 is not None and c0 is not None) else None)
+                    y_packed, _ = self.rnn(
+                        packed,
+                        (h0, c0) if (h0 is not None and c0 is not None) else None,
+                    )
             y, _ = pad_packed_sequence(y_packed, batch_first=True)  # [B, L, H]
         else:
             try:
                 with cudnn_ctx:
-                    y, _ = self.rnn(x, (h0, c0) if (h0 is not None and c0 is not None) else None)
+                    y, _ = self.rnn(
+                        x, (h0, c0) if (h0 is not None and c0 is not None) else None
+                    )
             except RuntimeError:
                 with torch.backends.cudnn.flags(enabled=False):
-                    y, _ = self.rnn(x, (h0, c0) if (h0 is not None and c0 is not None) else None)
+                    y, _ = self.rnn(
+                        x, (h0, c0) if (h0 is not None and c0 is not None) else None
+                    )
 
         y = self.lock_h(y)
         y = self.out_norm(y)
@@ -212,6 +243,7 @@ class TokenAWDLSTM(nn.Module):
 # -----------------------------
 # Convenience factory
 # -----------------------------
+
 
 def build_scf_awdlstm(
     embed_dim: int = 1280,

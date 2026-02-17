@@ -1,8 +1,6 @@
 import torch
 import esm
-import numpy as np
-import pandas as pd
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader
 
 from deepscf.data.dataset import ProteinSCFDataset
 
@@ -14,6 +12,7 @@ batch_converter = alphabet.get_batch_converter()
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 model = model.to(device)
 
+
 # Function to get per-residue embeddings
 def get_per_residue_embeddings(sequences):
     """Extract per-residue embeddings from ESM."""
@@ -22,7 +21,9 @@ def get_per_residue_embeddings(sequences):
     # Define batch size
     batch_size = 2
     # Create DataLoader
-    data_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, collate_fn=batch_converter)
+    data_loader = DataLoader(
+        dataset, batch_size=batch_size, shuffle=True, collate_fn=batch_converter
+    )
 
     for batch_labels, batch_strs, batch_tokens in data_loader:
         batch_tokens = batch_tokens.to(device)
@@ -32,7 +33,6 @@ def get_per_residue_embeddings(sequences):
             results = model(batch_tokens, repr_layers=[33], return_contacts=False)
 
         # Extract per-sequence embeddings
-        embeddings = results["representations"][33].mean(dim=1)  # Shape: (batch_size, 1280)
-
-
-
+        _ = results["representations"][33].mean(
+            dim=1
+        )  # Shape: (batch_size, 1280)

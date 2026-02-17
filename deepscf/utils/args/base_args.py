@@ -15,7 +15,7 @@ class BaseArgs(ABC):
         pass
 
     @classmethod
-    def from_args(cls, args: Union[Namespace, dict]) -> 'BaseArgs':
+    def from_args(cls, args: Union[Namespace, dict]) -> "BaseArgs":
         """
         Create a BaseArgs instance from command-line arguments.
         """
@@ -24,9 +24,9 @@ class BaseArgs(ABC):
         elif isinstance(args, Namespace):
             return cls(**vars(args))
         else:
-            raise ValueError(f'Unrecognised args type: {type(args)}')
+            raise ValueError(f"Unrecognised args type: {type(args)}")
 
-    def clone(self) -> 'BaseArgs':
+    def clone(self) -> "BaseArgs":
         """
         Clone the arguments into a new class.
         """

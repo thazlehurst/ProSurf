@@ -1,10 +1,10 @@
-import logging
 import pickle
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
 from deepscf import ROOT_PATH, logger
+
 # ROOT_PATH = Path(__file__).parent.parent.parent
 
 
@@ -49,7 +49,9 @@ def check_and_load_single_xlsx_and_fasta(raw_data_folder):
     if not raw_data_folder.exists():
         raise FileNotFoundError(f"raw_data_folder does not exist: {raw_data_folder}")
     if not raw_data_folder.is_dir():
-        raise NotADirectoryError(f"raw_data_folder is not a directory: {raw_data_folder}")
+        raise NotADirectoryError(
+            f"raw_data_folder is not a directory: {raw_data_folder}"
+        )
 
     xlsx_files = list(raw_data_folder.glob("*.xlsx"))
     fasta_files = list(raw_data_folder.glob("*.fasta"))
@@ -68,6 +70,7 @@ def check_and_load_single_xlsx_and_fasta(raw_data_folder):
 
     return df, fasta_records, xlsx_file, fasta_file
 
+
 def add_fasta_sequence_column(
     df,
     fasta_records,
@@ -83,7 +86,8 @@ def add_fasta_sequence_column(
     df[output_col] = df[description_col].map(description_to_sequence)
     return df
 
-def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
+
+def process_raw_data(raw_data_folder, cache_path="cached_data.pkl"):
     """
     Recursively searches for subdirectories in raw_data_folder, extracts data from .txt and .dist files,
     and matches it with entries in final_df.
@@ -94,11 +98,11 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
     """
     if cache_path is None:
         cache_file = "cached_data.pkl"
-        cache_path = ROOT_PATH / Path('data/processed') / Path(cache_file)
+        cache_path = ROOT_PATH / Path("data/processed") / Path(cache_file)
     else:
         cache_path = Path(cache_path)
 
-    i = [0,0]
+    i = [0, 0]
 
     # Load cache if it exists
     if cache_path.exists():
@@ -117,7 +121,9 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
             continue  # Skip if not a directory
 
         # Find the .txt and .dist files in the subdirectory
-        txt_files = [f for f in sub_dir.glob("*.txt") if f.name.lower() != "template.txt"]
+        txt_files = [
+            f for f in sub_dir.glob("*.txt") if f.name.lower() != "template.txt"
+        ]
         dist_files = list(sub_dir.glob("*.dist"))
 
         if len(txt_files) != 1 or len(dist_files) != 1:
@@ -148,10 +154,15 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
         # Find matching row in final_df based on Protein Name
         # matched_entry = final_df[final_df['Protein ID'].apply(lambda x: protein.startswith(x))]
         # matched_entry = final_df[final_df['Protein names'].str.strip().str[:49] == protein.strip()[:49]]
-        matched_entry = final_df[final_df['Identifier'].str.strip().str[:49] == protein.strip()[:49]]
+        matched_entry = final_df[
+            final_df["Identifier"].str.strip().str[:49] == protein.strip()[:49]
+        ]
 
         if matched_entry.empty:
-            matched_entry = final_df[final_df['Identifier'].str.strip().str[:49] == final_df['Protein ID'] + "_" + protein.strip()[:49]]
+            matched_entry = final_df[
+                final_df["Identifier"].str.strip().str[:49]
+                == final_df["Protein ID"] + "_" + protein.strip()[:49]
+            ]
             if matched_entry.empty:
                 print(f"No match found in final_df for Protein: {protein}")
                 i[1] += 1
@@ -160,26 +171,27 @@ def process_raw_data(raw_data_folder, cache_path = "cached_data.pkl"):
         # Extract Protein Name and Sequence
         protein_name = matched_entry.iloc[0]["Organism Name"]
         sequence = matched_entry.iloc[0]["Sequence"]
-        scf = np.array(dist_data[:,1])
+        scf = np.array(dist_data[:, 1])
         protein_id = matched_entry.iloc[0]["Identifier"]
 
         if len(sequence) != len(scf):
-            print(f"Sequence length mismatch")
+            print("Sequence length mismatch")
             i[1] += 1
             continue
 
         # Append the tuple (Protein Name, Sequence)
         i[0] += 1
-        results.append((protein_name, sequence,scf, protein_id))
+        results.append((protein_name, sequence, scf, protein_id))
         print(f"processed {protein_id}")
 
     # Open a file and use dump()
-    with open(cache_path, 'wb') as f:
+    with open(cache_path, "wb") as f:
         # A new file will be created
         pickle.dump(results, f)
 
     logger.info(f"Processed {i[0]} proteins and skipped {i[1]} proteins.")
     return results
+
 
 def extract_dataset(raw_path):
 
@@ -189,7 +201,7 @@ def extract_dataset(raw_path):
 
     # Define the columns to extract
     # columns_to_extract = ['Protein ID', 'Organism Name', 'Sequence']
-    columns_to_extract = ['Identifier', 'Protein ID', 'Organism Name', 'Sequence']
+    columns_to_extract = ["Identifier", "Protein ID", "Organism Name", "Sequence"]
 
     # Initialize an empty list to store DataFrames
     data_frames = []
@@ -213,8 +225,8 @@ def extract_dataset(raw_path):
         final_df = pd.DataFrame(columns=columns_to_extract)
         print("No valid data found!")
 
-    #remove |
-    final_df['Protein ID'] = final_df['Protein ID'].str.replace('|', '', regex=False)
+    # remove |
+    final_df["Protein ID"] = final_df["Protein ID"].str.replace("|", "", regex=False)
 
     return final_df
 
@@ -235,15 +247,27 @@ def extract_protein_organism(read_txt_name):
     try:
         # Open the file and read the first two lines
         with Path(read_txt_name).open("r", encoding="utf-8") as file:
-            lines = [file.readline().strip(), file.readline().strip()]  # Read only first two lines
+            lines = [
+                file.readline().strip(),
+                file.readline().strip(),
+            ]  # Read only first two lines
 
         # Extract values after "Protein: " and "Organism: "
-        protein_name = lines[0].replace("Protein name: ", "", 1) if lines[0].startswith("Protein name: ") else None
-        organism_name = lines[1].replace("Organism: ", "", 1) if lines[1].startswith("Organism: ") else None
+        protein_name = (
+            lines[0].replace("Protein name: ", "", 1)
+            if lines[0].startswith("Protein name: ")
+            else None
+        )
+        organism_name = (
+            lines[1].replace("Organism: ", "", 1)
+            if lines[1].startswith("Organism: ")
+            else None
+        )
         return protein_name, organism_name
     except Exception as e:
         print(f"Error reading file {read_txt_name}: {e}")
         return None, None  # Return None in case of an error
+
 
 def extract_dist_data_np(dist_file_path):
     """
@@ -263,7 +287,9 @@ def extract_dist_data_np(dist_file_path):
         for line in lines:
             parts = line.strip().split()  # Split by whitespace
             if len(parts) >= 3:  # Ensure at least three columns exist
-                data.append((float(parts[0]), float(parts[2])))  # Convert to float if numerical
+                data.append(
+                    (float(parts[0]), float(parts[2]))
+                )  # Convert to float if numerical
 
         # Convert to NumPy array
         return np.array(data, dtype=float)
@@ -287,7 +313,7 @@ def process_class_data(raw_data_path):
         "Tall Start Feature",
         "Tall End Feature",
         "Tall Middle Feature",
-        "Multiple Tall Feature"
+        "Multiple Tall Feature",
     ]
 
     # Load the Excel file (reads first sheet by default)
@@ -310,45 +336,42 @@ def align_metadata(names_seq, meta_data, name_col="Protein ID", value_col="Clust
     return np.array(aligned_values, dtype=object)
 
 
-def process_formated_data(raw_data_folder, cache_path = "cached_data.pkl"):
-     # Open a file and use dump()
-     if cache_path is None:
-         cache_file = "cached_data.pkl"
-         cache_path = ROOT_PATH / Path('data/processed') / Path(cache_file)
-     else:
-         cache_path = Path(cache_path)
+def process_formated_data(raw_data_folder, cache_path="cached_data.pkl"):
+    # Open a file and use dump()
+    if cache_path is None:
+        cache_file = "cached_data.pkl"
+        cache_path = ROOT_PATH / Path("data/processed") / Path(cache_file)
+    else:
+        cache_path = Path(cache_path)
 
-     i = [0, 0]
+    # Load cache if it exists
+    if cache_path.exists():
+        with open(cache_path, "rb") as f:
+            print("Loading cached data...")
+            return pickle.load(f)
 
-     # Load cache if it exists
-     if cache_path.exists():
-         with open(cache_path, "rb") as f:
-             print("Loading cached data...")
-             return pickle.load(f)
+    df, fasta_records, _, _ = check_and_load_single_xlsx_and_fasta(raw_data_folder)
+    df = add_fasta_sequence_column(df, fasta_records)
+    results = []
+    for _, row in df.iterrows():
+        protein_name = row["FASTA_Original_Description"]
+        sequence = row["FASTA_Sequence"]
+        scf = None
+        protein_id = row["Matched_Key"]
+        results.append((protein_name, sequence, scf, protein_id))
 
-     df, fasta_records, xlsx_file, fasta_file = check_and_load_single_xlsx_and_fasta(raw_data_folder)
-     df = add_fasta_sequence_column(df, fasta_records)
-     results = []
-     for index, row in df.iterrows():
-         protein_name = row["FASTA_Original_Description"]
-         sequence = row["FASTA_Sequence"]
-         scf = None
-         protein_id = row["Matched_Key"]
-         results.append((protein_name, sequence, scf, protein_id))
+    # Open a file and use dump()
+    with open(cache_path, "wb") as f:
+        # A new file will be created
+        pickle.dump(results, f)
 
-     # Open a file and use dump()
-     with open(cache_path, 'wb') as f:
-         # A new file will be created
-         pickle.dump(results, f)
-
-     return results
-
-
-
+    return results
 
 
 if __name__ == "__main__":
     # process_class_data("D:\\deepscf_data\\dbscan_cluster_results.xlsx")
-    process_formated_data("C:\\Users\\prctha\\CODERepository\\deepscf\\data\\Tom_clustering")
+    process_formated_data(
+        "C:\\Users\\prctha\\CODERepository\\deepscf\\data\\Tom_clustering"
+    )
     # process_raw_data("C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw")
     # extract_dist_data_np('C:\\Users\\prctha\\PycharmProjects\\deepscf\\data\\raw\\Finished_files\\1-cys_peroxiredoxin_arodiopsis\\totalmo.dist')

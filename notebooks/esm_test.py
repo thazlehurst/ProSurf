@@ -27,7 +27,9 @@ dataset = ProteinDataset(sequences)
 batch_size = 2
 
 # Create DataLoader
-data_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, collate_fn=batch_converter)
+data_loader = DataLoader(
+    dataset, batch_size=batch_size, shuffle=True, collate_fn=batch_converter
+)
 
 # Forward pass through the model to get embeddings
 for batch_labels, batch_strs, batch_tokens in data_loader:

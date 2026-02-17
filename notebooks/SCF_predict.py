@@ -5,36 +5,35 @@ import os
 import torch.nn.functional as F
 from deepscf.utils.args.dataset_args import DatasetArgs
 
-os.environ['CUDA_LAUNCH_BLOCKING'] = "1"
+os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
 
 import numpy as np
 from matplotlib import pyplot as plt
 from torch import nn, optim
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader, random_split
-from tqdm import tqdm
 
 import torch
 from torch.utils.tensorboard import SummaryWriter  # Import TensorBoard
 
 from deepscf.data.dataset import ProteinSCFDatasetESM, collate_fn
-from deepscf.models.models import TransformerSCFPredictor, LSTM_SCFPredictor, TransformerLSTM_SCFPredictor, \
-    SCFTransformerRegressor, BarebonesTransformerRegressor, PerResidueMLP, SimpleHybrid, \
-    RelativeTransformerSCFRegressor, ConvSCFRegressor, ESM_CNN_BiLSTM_GlobalRegressor, \
-    ESM_CNN_BiLSTM_GlobalEnhancedRegressor, ESM_DualScaleSCFRegressor, GlobalSCFTrendRegressor, \
-    GlobalSCFTrendMultiScaleRegressor, SCFPredictor
+from deepscf.models.models import (
+    LSTM_SCFPredictor,
+    TransformerLSTM_SCFPredictor,
+    ESM_CNN_BiLSTM_GlobalRegressor,
+    ESM_CNN_BiLSTM_GlobalEnhancedRegressor,
+    ESM_DualScaleSCFRegressor,
+    GlobalSCFTrendMultiScaleRegressor,
+    SCFPredictor,
+)
 from deepscf.utils.args.training_args import TrainingArgs
-from deepscf.utils.data_utils import process_raw_data
-from deepscf.utils.embedding import embeddingESM
 
 from deepscf import ROOT_PATH, START_TIMESTAMP, logger, LOGGING_PATH, DEVICE
 from deepscf.visualization.plots import plot_distance_comparison
-from deepscf.utils.utils import print_args, str2bool, to_dict
-import time
-from typing import Tuple
+from deepscf.utils.utils import print_args
 from argparse import ArgumentParser, Namespace
 
-import yaml
+
 
 def parse_args(printout: bool = True) -> tuple[TrainingArgs, DatasetArgs, Namespace]:
     """
@@ -60,23 +59,30 @@ def parse_args(printout: bool = True) -> tuple[TrainingArgs, DatasetArgs, Namesp
 
     return training_args, dataset_args, runtime_args
 
+
 def dual_scale_loss(pred, trend, target, mask, trend_weight=0.5):
     valid = ~mask
 
     # Low-pass target via Gaussian blur or simple moving average
-    smoothed_target = F.avg_pool1d(target.unsqueeze(1), kernel_size=11, stride=1, padding=5).squeeze(1)
+    smoothed_target = F.avg_pool1d(
+        target.unsqueeze(1), kernel_size=11, stride=1, padding=5
+    ).squeeze(1)
 
     trend_loss = F.mse_loss(trend[valid], smoothed_target[valid])
     final_loss = F.mse_loss(pred[valid], target[valid])
 
     return final_loss + trend_weight * trend_loss
 
+
 def smooth_scf(scf, kernel_size=51):
     weight = torch.ones(1, 1, kernel_size, device=scf.device) / kernel_size
     padding = kernel_size // 2
     return F.conv1d(scf.unsqueeze(1), weight, padding=padding).squeeze(1)
+
+
 def smoothness_loss(pred):
     return ((pred[:, 1:] - pred[:, :-1]) ** 2).mean()
+
 
 def smoothed_mse_loss(pred, target, mask, lambda_smooth=0.01):
     base_loss = ((pred - target) ** 2)[~mask].mean()
@@ -90,14 +96,14 @@ def main():
 
     # Initialize TensorBoard writer
     if training_args.tensorboard:
-        writer = SummaryWriter(ROOT_PATH / Path("runs/" + training_args.model + "_" + START_TIMESTAMP))
-
-
+        writer = SummaryWriter(
+            ROOT_PATH / Path("runs/" + training_args.model + "_" + START_TIMESTAMP)
+        )
 
     # 1. Load sequences
     # get sequences
-    processed_path = ROOT_PATH / 'data' / 'processed' / Path(training_args.dataset_path)
-    file_pickle = open(processed_path, 'rb')
+    processed_path = ROOT_PATH / "data" / "processed" / Path(training_args.dataset_path)
+    file_pickle = open(processed_path, "rb")
     # processed_data[x] is tuple length 3
     # processed_data[x][0] : protein name
     # processed_data[x][1] : protein sequence
@@ -126,7 +132,11 @@ def main():
     #     embeddings.append(embedding)
     #     scfs.append(scf)
 
-    full_dataset = ProteinSCFDatasetESM(dst_args = dataset_args, processed_data = processed_data, esm_model=  dataset_args.esm_model)
+    full_dataset = ProteinSCFDatasetESM(
+        dst_args=dataset_args,
+        processed_data=processed_data,
+        esm_model=dataset_args.esm_model,
+    )
     # full_dataset = ProteinSCFDataset(sequences, embeddings, scfs)
 
     # Split dataset into train (80%) and test (20%)
@@ -138,17 +148,25 @@ def main():
     batch_size = 2
 
     # Create DataLoaders
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
+    train_loader = DataLoader(
+        train_dataset, batch_size=batch_size, shuffle=True, collate_fn=collate_fn
+    )
+    test_loader = DataLoader(
+        test_dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn
+    )
 
-    logger.info(f"Training Samples: {len(train_dataset)}, Testing Samples: {len(test_dataset)}")
+    logger.info(
+        f"Training Samples: {len(train_dataset)}, Testing Samples: {len(test_dataset)}"
+    )
     # Training loop
     num_epochs = training_args.epochs
     logger.info(f"Number of epochs: {num_epochs}")
     logger.info(f"Using model: {training_args.model}")
     match training_args.model:
         case "LSTM":
-            scf_model = LSTM_SCFPredictor(num_layers=training_args.lstm_layers).to(DEVICE)
+            scf_model = LSTM_SCFPredictor(num_layers=training_args.lstm_layers).to(
+                DEVICE
+            )
         case "Transformer":
             scf_model = ESM_CNN_BiLSTM_GlobalEnhancedRegressor().to(DEVICE)
             # scf_model = BarebonesTransformerRegressor().to(DEVICE)
@@ -167,20 +185,9 @@ def main():
         case _:
             assert False, "unknown model"
 
-    ##### THIS REQUIRES REWRITING SOME OF THE MODEL
-    # Unfreeze the last few transformer layers
-    for name, param in esm_model.named_parameters():
-        if "layers.32" in name or "layers.31" in name:
-            param.requires_grad = True
-        else:
-            param.requires_grad = False
-
     criterion = nn.MSELoss()
     optimizer = optim.Adam(scf_model.parameters(), lr=0.001)
-    scheduler = ReduceLROnPlateau(optimizer, 'min', factor=0.5, patience=3)
-
-    early_stop_count = 0
-    min_val_loss = float('inf')
+    scheduler = ReduceLROnPlateau(optimizer, "min", factor=0.5, patience=3)
 
     for epoch in range(num_epochs):
         ## Train Phase ##
@@ -192,18 +199,16 @@ def main():
         plt.suptitle("TRAINING: Predicted vs. True SCF Epoch {}".format(epoch))
         ax_i = 0
 
-
         for batch_idx, (embeddings, targets, names) in enumerate(train_loader):
             embeddings, targets = embeddings.to(DEVICE), targets.to(DEVICE)
 
             # Create padding mask (1 = ignore, 0 = keep)
             mask = (embeddings.sum(dim=-1) == 0).to(DEVICE)  # Shape: (batch, seq_len)
 
-
             # Forward pass
 
             # Compute loss only on non-padded values
-            if training_args.model in ["Transformer","Conv"]:
+            if training_args.model in ["Transformer", "Conv"]:
                 predictions = scf_model(embeddings, mask)
                 loss = criterion(predictions[~mask], targets[~mask])
             elif training_args.model == "Dual":
@@ -215,10 +220,10 @@ def main():
                 predictions = smooth_scf(predictions)
                 loss = smoothed_mse_loss(predictions, targets, mask)
             else:
-                predictions = scf_model(embeddings)#, mask)
+                predictions = scf_model(embeddings)  # , mask)
                 # mask_expanded = mask.unsqueeze(-1).expand_as(predictions)  # Ensure correct shape
                 loss = criterion(predictions[~mask], targets[~mask])
-            total_train_loss += loss#.item()
+            total_train_loss += loss  # .item()
 
             # Backpropagation
             optimizer.zero_grad()
@@ -239,18 +244,26 @@ def main():
                     # pred_np = predictions[i].cpu().numpy()
                     # target_np = targets[i].cpu().numpy()
 
-                    plot_distance_comparison(ax,target_np, pred_np, names[j], row, col, num_print // 2, 2)
+                    plot_distance_comparison(
+                        ax, target_np, pred_np, names[j], row, col, num_print // 2, 2
+                    )
                     ax_i += 1
                     j += 1
 
             if training_args.tensorboard:
                 # Log batch loss to TensorBoard
-                writer.add_scalar("Train/Loss_per_batch", loss.item(), epoch * len(train_loader) + batch_idx)
+                writer.add_scalar(
+                    "Train/Loss_per_batch",
+                    loss.item(),
+                    epoch * len(train_loader) + batch_idx,
+                )
 
-        plt.savefig(LOGGING_PATH / f'Train_{epoch}.png')
+        plt.savefig(LOGGING_PATH / f"Train_{epoch}.png")
         if training_args.tensorboard:
             # Log the plot to TensorBoard
-            writer.add_figure("Train/TRAINING: Predicted_vs_True_SCF", plt.gcf(), global_step=epoch)
+            writer.add_figure(
+                "Train/TRAINING: Predicted_vs_True_SCF", plt.gcf(), global_step=epoch
+            )
         plt.close()
 
         avg_train_loss = total_train_loss / len(train_loader)
@@ -273,7 +286,7 @@ def main():
                 # Forward pass
 
                 # Compute loss only on non-padded values
-                if training_args.model in ["Transformer","Conv"]:
+                if training_args.model in ["Transformer", "Conv"]:
                     predictions = scf_model(embeddings, mask)
                     loss = criterion(predictions[~mask], targets[~mask])
                 elif training_args.model == "Dual":
@@ -285,7 +298,7 @@ def main():
                     predictions = smooth_scf(predictions)
                     loss = smoothed_mse_loss(predictions, targets, mask)
                 else:
-                    predictions = scf_model(embeddings)#, mask)
+                    predictions = scf_model(embeddings)  # , mask)
                     # mask_expanded = mask.unsqueeze(-1).expand_as(predictions)  # Ensure correct shape
                     loss = criterion(predictions[~mask], targets[~mask])
                 total_test_loss += loss.item()
@@ -304,16 +317,27 @@ def main():
                         # pred_np = predictions[i].cpu().numpy()
                         # target_np = targets[i].cpu().numpy()
 
-                        plot_distance_comparison(ax,target_np, pred_np, names[j], row, col, num_print // 2, 2)
+                        plot_distance_comparison(
+                            ax,
+                            target_np,
+                            pred_np,
+                            names[j],
+                            row,
+                            col,
+                            num_print // 2,
+                            2,
+                        )
                         ax_i += 1
                         j += 1
 
-
-                    first_batch_logged = True  # Ensure we only log one batch
                 if training_args.tensorboard:
-                    writer.add_scalar("Test/Loss_per_batch", loss.item(), epoch * len(test_loader) + batch_idx)
+                    writer.add_scalar(
+                        "Test/Loss_per_batch",
+                        loss.item(),
+                        epoch * len(test_loader) + batch_idx,
+                    )
 
-            plt.savefig(LOGGING_PATH / f'Test_{epoch}.png')
+            plt.savefig(LOGGING_PATH / f"Test_{epoch}.png")
             if training_args.tensorboard:
                 # Log the plot to TensorBoard
                 writer.add_figure("Predicted_vs_True_SCF", plt.gcf(), global_step=epoch)
@@ -338,12 +362,15 @@ def main():
         #     print("Early stopping!")
         #     break
 
-        logger.info(f"Epoch {epoch + 1}/{num_epochs} - Train Loss: {avg_train_loss:.4f}, Test Loss: {avg_test_loss:.4f}")
+        logger.info(
+            f"Epoch {epoch + 1}/{num_epochs} - Train Loss: {avg_train_loss:.4f}, Test Loss: {avg_test_loss:.4f}"
+        )
         ...
 
     if training_args.tensorboard:
         # Close TensorBoard writer
         writer.close()
+
 
 if __name__ == "__main__":
     main()
