@@ -1,7 +1,7 @@
 from setuptools import setup
 
 setup(
-    name="deepscf",
+    name="prosurf",
     version="",
     packages=[
         "deepscf",

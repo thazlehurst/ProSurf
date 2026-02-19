@@ -1,6 +1,16 @@
-# DeepSCF
+# ProSurf
 
-DeepSCF is a research codebase for predicting per-residue SCF values from protein sequences using ProtTrans embeddings and sequence models (LSTM, transformer-style variants, and related regressors).
+ProSurf is a research codebase for predicting per-residue SCF values from protein sequences using ProtTrans embeddings and sequence models (LSTM, transformer-style variants, and related regressors).
+
+## Associated Paper
+
+This repository accompanies the ChemRxiv paper:
+
+- Sridharan, S., Ettelaie, R., Sarkar, R., Afzali, M., Dela, H., Murray, B. S., Hazlehurst, T. A., Watson, N. J., & Sarkar, A. (2026). *Data-driven pipeline enables discovery of plant protein surfactants*. ChemRxiv. https://doi.org/10.26434/chemrxiv.15000208/v1
+
+Paper page:
+
+- https://chemrxiv.org/doi/full/10.26434/chemrxiv.15000208/v1
 
 ## What This Repo Contains
 
