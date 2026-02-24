@@ -32,6 +32,7 @@ Paper page:
 |   |-- validation/          # Validation helpers
 |   `-- visualization/       # Plotting and clustering helpers
 |-- notebooks/               # Main runnable experiment scripts (.py)
+|-- scripts/                 # Additional feature extraction and clustering scripts
 |-- docs/                    # Sphinx docs scaffold
 |-- models/                  # Saved model checkpoints
 |-- data/                    # Local raw/processed/cache data (user-managed)
@@ -39,6 +40,21 @@ Paper page:
 |-- requirements.txt
 `-- setup.py
 ```
+
+## Additional Scripts (`scripts/`)
+
+The `scripts/` folder contains standalone analysis workflows used in the SCF pipeline:
+
+- `Aminoacid to numerical conversion and feature extraction.py`:
+  Converts single-letter amino acid sequences into numeric encodings suitable for SCF analysis, and extracts amino acid composition/count-based features. Amino acid grouping rules are editable in the script.
+- `DBSCAN_Binary_shape_clustering.py`:
+  Loads SCF distance data from a folder structure where each protein has a subfolder containing `totalmo.dist`, extracts binary tall-shape features, computes UMAP embeddings, and visualizes DBSCAN clusters.
+- `SCF_features.py`:
+  Extracts SCF distance-derived features such as max height, attached length, and free length for downstream analysis.
+- `Kernel_Kmeans_Clustering.py`:
+  Runs kernel K-means clustering and visualization using amino acid features (from the amino acid conversion script) and SCF distance features (from `SCF_features.py`). Expects per-protein features saved in Excel format.
+- `Segmentation_RandomForest_Distancemetric.py`:
+  Extracts diblock clusters from DBSCAN output (cluster 2 and 3 in this project), segments adsorbed vs free regions, computes segment-level amino acid composition/features, trains a Random Forest classifier for attachment status, and builds a 14-dimensional distance metric from feature importance and segment features.
 
 ## Environment Setup
 
